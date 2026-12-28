@@ -1,6 +1,11 @@
 <urlset xmlns = 'http://www.sitemaps.org/schemas/sitemap/0.9'>
 <url><loc>https://sigmafelix.github.io/autoSTK/404.html</loc></url>
 <url><loc>https://sigmafelix.github.io/autoSTK/LICENSE-text.html</loc></url>
+<url><loc>https://sigmafelix.github.io/autoSTK/articles/DiceKriging.html</loc></url>
+<url><loc>https://sigmafelix.github.io/autoSTK/articles/TMB.html</loc></url>
+<url><loc>https://sigmafelix.github.io/autoSTK/articles/gstat.html</loc></url>
+<url><loc>https://sigmafelix.github.io/autoSTK/articles/index.html</loc></url>
+<url><loc>https://sigmafelix.github.io/autoSTK/articles/sdmTMB.html</loc></url>
 <url><loc>https://sigmafelix.github.io/autoSTK/authors.html</loc></url>
 <url><loc>https://sigmafelix.github.io/autoSTK/index.html</loc></url>
 <url><loc>https://sigmafelix.github.io/autoSTK/reference/autoKrigeST.cv.html</loc></url>

@@ -40,12 +40,12 @@ autoKrigeST.cv(
 
 - data:
 
-  a \`STFDF\`-class object
+  A full space-time grid in any input format accepted by autoKrigeST.
 
 - fold_dim:
 
   character. the dimension at which you want to cross-validate (spatial,
-  temporal, and random)
+  temporal, spacetime, and random)
 
 - nfold:
 
@@ -174,7 +174,7 @@ library(spacetime)
 library(stars)
 #> Loading required package: abind
 #> Loading required package: sf
-#> Linking to GEOS 3.12.1, GDAL 3.8.4, PROJ 9.4.0; sf_use_s2() is TRUE
+#> Linking to GEOS 3.14.1, GDAL 3.12.2, PROJ 9.7.1; sf_use_s2() is TRUE
 library(dplyr)
 #> 
 #> Attaching package: ‘dplyr’

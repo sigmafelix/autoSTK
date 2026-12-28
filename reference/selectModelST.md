@@ -13,7 +13,8 @@ selectModelST(
   criterion = c("WLS", "AIC", "BIC"),
   optimizer = "lbfgsb",
   cores = 1L,
-  ...
+  ...,
+  parallel = FALSE
 )
 ```
 
@@ -49,6 +50,13 @@ selectModelST(
 - ...:
 
   Additional arguments forwarded to `autofitVariogramST`.
+
+- parallel:
+
+  Logical. If `TRUE` and furrr is installed, map candidates using the
+  caller's future plan and set `cores = 1` within each fit to avoid
+  nested parallelism. Otherwise candidates run sequentially with the
+  supplied `cores`. The function leaves the caller's plan in place.
 
 ## Value
 

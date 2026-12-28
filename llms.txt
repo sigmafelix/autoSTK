@@ -8,13 +8,13 @@ cross-validation for common R spatio-temporal data classes.
 ## Installation
 
 ``` r
+
 remotes::install_github("sigmafelix/autoSTK")
 ```
 
 Before installing, make sure the core spatial dependencies are
 available: `gstat`, `spacetime`, `sp`, `sf`, `sftime`, and `automap`.
-The `cubble` package is suggested and is only required when working
-directly with `cubble_df` objects.
+The package also imports `cubble` for station data.
 
 ## Main Features
 
@@ -58,19 +58,108 @@ directly with `cubble_df` objects.
 The main Kriging workflow accepts both legacy `spacetime` classes and
 modern simple-feature classes:
 
-| Input class | Typical use                                                         |
-|-------------|---------------------------------------------------------------------|
-| `STFDF`     | Full space-time grids, such as all stations observed at all dates.  |
-| `STSDF`     | Sparse space-time grids, such as missing station-date observations. |
-| `STIDF`     | Irregular space-time observations.                                  |
-| `sftime`    | Simple-feature workflows with one geometry and one time column.     |
-| `cubble_df` | Tidy spatio-temporal data stored in spatial and temporal faces.     |
+| Input class | Typical use |
+|----|----|
+| `STFDF` | Full space-time grids, such as all stations observed at all dates. |
+| `STSDF` | Sparse space-time grids, such as missing station-date observations. |
+| `STIDF` | Irregular space-time observations. |
+| `data.frame` | Numeric x and y with a Date or POSIXct time column. |
+| `sf` | Points with one Date or POSIXct column, or one named time. |
+| `sftime` | Simple-feature workflows with one geometry and one time column. |
+| `cubble_df` | Tidy spatio-temporal data stored in spatial and temporal faces. |
 
 Internally, `autoSTK` converts modern inputs to the `spacetime` classes
-required by
-[`gstat::variogramST()`](https://r-spatial.github.io/gstat/reference/variogramST.html)
-and
-[`gstat::krigeST()`](https://r-spatial.github.io/gstat/reference/krigeST.html).
+used by the fitting and prediction wrappers.
+
+## Compare prediction engines
+
+The default is `engine = "gstat"`. For a common example, predict the
+first ten days of January 1961 at Birr from the other eleven Irish wind
+stations. Coordinates are in kilometres in the Irish Transverse Mercator
+projection. Each row of the prediction grid needs only a location and a
+date.
+
+``` r
+
+library(autoSTK)
+set.seed(42)
+data(wind, package = "gstat")
+degrees <- function(x) as.numeric(sp::char2dms(as.character(x)))
+sites <- sf::st_as_sf(data.frame(lon = degrees(wind.loc$Longitude),
+                                 lat = degrees(wind.loc$Latitude)),
+                      coords = c("lon", "lat"), crs = 4326)
+xy <- sf::st_coordinates(sf::st_transform(sites, 2157)) / 1000
+days <- 1:10
+obs <- data.frame(x = xy[, 1], y = xy[, 2],
+                  time = rep(as.Date("1961-01-01") + days - 1, each = nrow(xy)),
+                  speed = as.vector(t(as.matrix(wind[days, as.character(wind.loc$Code)]))))
+hold <- obs$x == xy[6, 1]
+train <- obs[!hold, ]
+grid <- obs[hold, c("x", "y", "time")]
+```
+
+``` r
+
+fit <- autoKrigeST(speed ~ 1, train, grid, type_stv = "metric",
+                   model = c("Sph", "Gau", "Exp"), aniso_method = "linear",
+                   tlags = 0:4, cutoff = 350, width = 40, verbose = FALSE,
+                   optimizer_control = list(maxit = 60))
+head(fit$krige_output@data, 3)
+```
+
+``` R
+##   var1.pred var1.var
+## 1 10.552780 7.467733
+## 2  9.098628 7.183245
+## 3  7.768625 7.131863
+```
+
+Install the optional package with the same name as the requested engine.
+
+``` r
+
+fit <- autoKrigeST(speed ~ 1, train, grid, engine = "DiceKriging")
+fit <- autoKrigeST(speed ~ 1, train, grid, engine = "TMB")
+fit <- autoKrigeST(speed ~ 1, train, grid, engine = "sdmTMB")
+```
+
+| Engine | Model and use | Worked example |
+|----|----|----|
+| gstat | Variogram selection, covariates and chunked prediction | [gstat](https://sigmafelix.github.io/autoSTK/vignettes/gstat.Rmd) |
+| DiceKriging | Dense Matérn GP with estimated nugget | [DiceKriging](https://sigmafelix.github.io/autoSTK/vignettes/DiceKriging.Rmd) |
+| TMB | Dense exponential GP with an estimated noise variance. A C++ compiler is required on first use in each session. | [TMB](https://sigmafelix.github.io/autoSTK/vignettes/TMB.Rmd) |
+| sdmTMB | Gaussian spatial mesh with AR(1) time effects at observed time steps | [sdmTMB](https://sigmafelix.github.io/autoSTK/vignettes/sdmTMB.Rmd) |
+
+The three optional engines accept `response ~ 1` with Cartesian point
+coordinates. Use a complete site-by-time prediction grid. The output is
+an `STFDF` with sites varying fastest within each time. Inspect
+`fit$var_model` for the fitted model or TMB optimizer result. `var1.var`
+has engine-specific meaning. TMB reports conditional latent variance,
+DiceKriging reports squared UK standard errors and sdmTMB reports
+squared standard errors of the fitted mean. Variogram and optimizer
+arguments, `nmax` and `predict_chunk` apply to gstat.
+
+## Parallel model selection
+
+Install `future`, `future.mirai`, `parallelly` and `furrr` to run this
+example. The caller chooses and restores the future plan. Leave one core
+available and use at most one worker per candidate. With a single
+available core, the plan can run sequentially. Without furrr, selection
+uses [`lapply()`](https://rdrr.io/r/base/lapply.html).
+
+``` r
+
+candidates <- c("metric", "separable")
+workers <- min(length(candidates), parallelly::availableCores(omit = 1L))
+old <- future::plan(future.mirai::mirai_multisession, workers = workers)
+scores <- tryCatch(
+  selectModelST(train, speed ~ 1, candidates = candidates, parallel = TRUE,
+                candidate_model = c("Sph", "Gau", "Exp"), aniso_method = "linear",
+                tlags = 0:4, cutoff = 350, width = 40),
+  finally = future::plan(old)
+)
+scores$comparison
+```
 
 ## Use Cases
 
@@ -83,6 +172,7 @@ predictions on a future spatio-temporal grid. This is the classic
 `STFDF`/`STSDF` workflow.
 
 ``` r
+
 library(autoSTK)
 library(gstat)
 library(sp)
@@ -131,6 +221,7 @@ one geometry column and one time column.
 accepts `sftime` for both training data and prediction data.
 
 ``` r
+
 library(autoSTK)
 library(sf)
 library(sftime)
@@ -182,6 +273,7 @@ face and repeated measurements in the temporal face. `autoSTK` can
 convert either the nested or temporal face to `sftime`.
 
 ``` r
+
 library(autoSTK)
 library(cubble)
 
@@ -203,6 +295,7 @@ You can also pass a `cubble_df` directly to the main Kriging workflow
 when supplying a prediction grid:
 
 ``` r
+
 akst_cb <- autoKrigeST(
   formula = PM10 ~ 1,
   input_data = cb,
@@ -219,6 +312,7 @@ object first, because
 builds folds from the `@sp` and `@time` slots.
 
 ``` r
+
 pm10_stfdf <- as(as(pm10_st, "STIDF"), "STFDF")
 
 akst_cv_cb <- autoKrigeST.cv(
@@ -238,14 +332,15 @@ akst_cv_cb <- autoKrigeST.cv(
 evaluates prediction performance by holding out different parts of the
 spatio-temporal data set.
 
-| `fold_dim`    | What is held out               | Good for                                             |
-|---------------|--------------------------------|------------------------------------------------------|
-| `"spatial"`   | Groups of monitoring locations | Testing transfer to unseen stations.                 |
-| `"temporal"`  | Groups of dates/times          | Testing forecasting over unseen periods.             |
-| `"spacetime"` | Blocks of locations and times  | Testing combined spatial and temporal extrapolation. |
-| `"random"`    | Random observations            | Testing interpolation under scattered missingness.   |
+| `fold_dim` | What is held out | Good for |
+|----|----|----|
+| `"spatial"` | Groups of monitoring locations | Testing transfer to unseen stations. |
+| `"temporal"` | Groups of dates/times | Testing forecasting over unseen periods. |
+| `"spacetime"` | Blocks of locations and times | Testing combined spatial and temporal extrapolation. |
+| `"random"` | Random observations | Testing interpolation under scattered missingness. |
 
 ``` r
+
 akst_cv_t <- autoKrigeST.cv(
   formula = PM10 ~ 1,
   data = deair_rs,
@@ -284,6 +379,7 @@ akst_cv_spt <- autoKrigeST.cv(
 The result is a data frame with one row per fold:
 
 ``` r
+
 akst_cv_t
 #>   CVFold     RMSE      MAE      BIAS
 #> 1      1  ...
@@ -301,6 +397,7 @@ The columns are:
 Summarise the cross-validation results to compare model settings:
 
 ``` r
+
 summary_cv <- data.frame(
   fold_dim = "temporal",
   mean_RMSE = mean(akst_cv_t$RMSE, na.rm = TRUE),
@@ -330,6 +427,7 @@ crossed with temporal groups.
   [`autoKrigeST.cv()`](https://sigmafelix.github.io/autoSTK/reference/autoKrigeST.cv.md)
   fits one variogram on the full data set and reuses it across folds,
   which can be much faster when that assumption is appropriate.
+  Validation observations influence this shared fit.
 
 # Package index
 
@@ -380,3 +478,15 @@ crossed with temporal groups.
 - [`test_separability()`](https://sigmafelix.github.io/autoSTK/reference/test_separability.md)
   : Likelihood Ratio Test for Spatiotemporal Separability
 
+# Articles
+
+### All vignettes
+
+- [Predict daily PM10 in Germany with
+  DiceKriging](https://sigmafelix.github.io/autoSTK/articles/DiceKriging.md):
+- [Predict daily PM10 in Germany with
+  gstat](https://sigmafelix.github.io/autoSTK/articles/gstat.md):
+- [Predict daily PM10 in Germany with
+  sdmTMB](https://sigmafelix.github.io/autoSTK/articles/sdmTMB.md):
+- [Predict daily PM10 in Germany with
+  TMB](https://sigmafelix.github.io/autoSTK/articles/TMB.md):

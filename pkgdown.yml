@@ -1,8 +1,12 @@
-pandoc: 3.1.11
-pkgdown: 2.2.0
+pandoc: 3.8.3
+pkgdown: 2.2.1
 pkgdown_sha: ~
-articles: {}
-last_built: 2026-04-23T07:34Z
+articles:
+  DiceKriging: DiceKriging.html
+  gstat: gstat.html
+  sdmTMB: sdmTMB.html
+  TMB: TMB.html
+last_built: 2026-12-28T06:56Z
 urls:
   reference: https://sigmafelix.github.io/autoSTK/reference
   article: https://sigmafelix.github.io/autoSTK/articles

@@ -242,10 +242,10 @@ rrstv <-
 #> Warning: Some models where removed for being either NULL or having a negative sill/range/nugget, 
 #>  set verbose == TRUE for more information
 #> Warning: No convergence after 200 iterations: try different initial values?
-#> Warning: All optimisation attempts failed; returning initial model template.
 rrstv
 #> Spatio-Temporal Variogram Fit
 #>   ST model type : 
 #>   Optimizer     : lbfgsb 
 #>   Objective     : WLS 
+#>   MSE         : 446.71 
 ```

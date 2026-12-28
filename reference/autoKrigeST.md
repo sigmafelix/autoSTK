@@ -1,9 +1,9 @@
 # Automatic Spatio-Temporal Kriging
 
-Convenience wrapper that fits the variogram and predicts in one call.
-Internally calls
-[`fitVariogramST`](https://sigmafelix.github.io/autoSTK/reference/fitVariogramST.md)
-then
+Fit a space-time model and predict in one call. The default gstat
+workflow uses
+[`autofitVariogramST`](https://sigmafelix.github.io/autoSTK/reference/autofitVariogramST.md)
+and
 [`predictKrigeST`](https://sigmafelix.github.io/autoSTK/reference/predictKrigeST.md).
 
 ## Usage
@@ -39,7 +39,8 @@ autoKrigeST(
   optimizer = "lbfgsb",
   objective = "WLS",
   n_restart = 1L,
-  optimizer_control = list()
+  optimizer_control = list(),
+  engine = c("gstat", "DiceKriging", "TMB", "sdmTMB")
 )
 ```
 
@@ -47,11 +48,15 @@ autoKrigeST(
 
 - formula:
 
-  A formula (e.g. `PM10 ~ 1`).
+  A response formula such as `PM10 ~ 1`. Only gstat supports covariates,
+  which must also be supplied in `new_data`.
 
 - input_data:
 
-  Training data (STFDF, STSDF, STIDF, or sftime).
+  An STFDF, STSDF, STIDF, cubble, sftime or point sf object, or a data
+  frame with numeric `x` and `y` and a Date or POSIXct `time` column.
+  For sf, supply one Date or POSIXct column or name the desired column
+  `time`.
 
 - new_data:
 
@@ -168,9 +173,43 @@ autoKrigeST(
 
   List. Extra control arguments for the optimiser.
 
+- engine:
+
+  Prediction engine. Install the corresponding optional package for each
+  alternative to `"gstat"`. These engines require `response ~ 1`,
+  Cartesian coordinates and a full prediction grid. Variogram and
+  optimiser settings apply only to gstat. Other engines require
+  `nmax = Inf` and `predict_chunk = NULL`.
+
 ## Value
 
-An `autoKrigeST` object.
+An `autoKrigeST` list. The `krige_output` element is an STFDF with
+predictions `var1.pred` and engine-specific variances `var1.var`. Sites
+vary fastest within each time. The `var_model` element holds the fitted
+model or the TMB optimiser result. Optional engines also return their
+name in `engine`.
+
+## Details
+
+- DiceKriging:
+
+  Fits a Matern 5/2 covariance with an estimated nugget. The reported
+  variance is the squared universal kriging standard error.
+
+- TMB:
+
+  Fits an exponential covariance with independent measurement noise. A
+  C++ compiler is required on first use in each session. The conditional
+  latent variance excludes measurement noise.
+
+- sdmTMB:
+
+  Fits a Gaussian spatial field with AR(1) space-time effects. Supply at
+  least two equally spaced training times and predict at observed times.
+  The variance is the squared standard error of the fitted mean.
+
+DiceKriging and TMB divide both spatial axes by the larger training span
+and scale elapsed time by the training duration.
 
 ## Examples
 
