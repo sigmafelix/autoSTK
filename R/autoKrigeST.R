@@ -45,29 +45,26 @@ predictKrigeST <- function(fit, data, newdata, formula,
   new_data   <- .to_stfdf(newdata)
 
   if (!is.null(predict_chunk)) {
-    len_new_data <- dim(new_data)[1L]
-    len_chunks   <- ceiling(len_new_data / predict_chunk)
-    idx_start    <- (predict_chunk * seq(0, len_chunks - 1L, 1L)) + 1L
-    idx_end      <- idx_start + predict_chunk - 1L
-    idx_end[length(idx_end)] <- len_new_data
-
-    pb <- utils::txtProgressBar(style = 3L, max = len_chunks)
-    krige_results_l <- vector("list", length = len_chunks)
-    for (i in seq_len(len_chunks)) {
-      krige_results_l[[i]] <- gstat::krigeST(
-        formula   = formula,
-        data      = input_data,
-        newdata   = new_data[idx_start[i]:idx_end[i], ],
-        nmax      = nmax,
-        computeVar = TRUE,
-        bufferNmax = 2L,
-        modelList  = fit$jointSTV,
-        ...
+    if (length(predict_chunk) != 1L || !is.finite(predict_chunk) ||
+        predict_chunk < 1 || predict_chunk != floor(predict_chunk))
+      stop("predict_chunk must be a positive integer.")
+    n <- length(new_data@sp)
+    for (start in seq(1L, n, by = predict_chunk)) {
+      sites <- start:min(n, start + predict_chunk - 1)
+      part <- gstat::krigeST(
+        formula = formula, data = input_data,
+        newdata = new_data[sites, , drop = FALSE],
+        nmax = nmax, computeVar = TRUE, bufferNmax = 2L,
+        modelList = fit$jointSTV, ...
       )
-      utils::setTxtProgressBar(pb, i)
+      if (start == 1L) {
+        krige_result <- new_data
+        krige_result@data <- part@data[rep(NA_integer_, nrow(new_data@data)), , drop = FALSE]
+        rownames(krige_result@data) <- NULL
+      }
+      rows <- outer(sites, (seq_len(nrow(new_data@time)) - 1L) * n, "+")
+      krige_result@data[as.vector(rows), ] <- part@data
     }
-    close(pb)
-    krige_result <- do.call("rbind", krige_results_l)
   } else {
     krige_result <- gstat::krigeST(
       formula    = formula,
@@ -93,12 +90,35 @@ predictKrigeST <- function(fit, data, newdata, formula,
 
 #' Automatic Spatio-Temporal Kriging
 #'
-#' Convenience wrapper that fits the variogram and predicts in one call.
-#' Internally calls \code{\link{fitVariogramST}} then
-#' \code{\link{predictKrigeST}}.
+#' Fit a space-time model and predict in one call. The default gstat
+#' workflow uses \code{\link{autofitVariogramST}} and \code{\link{predictKrigeST}}.
 #'
-#' @param formula A formula (e.g. \code{PM10 ~ 1}).
-#' @param input_data Training data (STFDF, STSDF, STIDF, or sftime).
+#' @param formula A response formula such as \code{PM10 ~ 1}. Only gstat
+#'   supports covariates, which must also be supplied in \code{new_data}.
+#' @param input_data An STFDF, STSDF, STIDF, cubble, sftime or point sf
+#'   object, or a data frame with numeric \code{x} and \code{y} and a Date
+#'   or POSIXct \code{time} column. For sf, supply one Date or POSIXct
+#'   column or name the desired column \code{time}.
+#' @param engine Prediction engine. Install the corresponding optional
+#'   package for each alternative to \code{"gstat"}. These engines require
+#'   \code{response ~ 1}, Cartesian coordinates and a full prediction grid.
+#'   Variogram and optimiser settings apply only to gstat. Other engines
+#'   require \code{nmax = Inf} and \code{predict_chunk = NULL}.
+#' @details
+#' \describe{
+#'   \item{DiceKriging}{Fits a Matern 5/2 covariance with an estimated
+#'     nugget. The reported variance is the squared universal kriging
+#'     standard error.}
+#'   \item{TMB}{Fits an exponential covariance with independent measurement
+#'     noise. A C++ compiler is required on first use in each session.
+#'     The conditional latent variance excludes measurement noise.}
+#'   \item{sdmTMB}{Fits a Gaussian spatial field with AR(1) space-time
+#'     effects. Supply at least two equally spaced training times and
+#'     predict at observed times. The variance is the squared standard
+#'     error of the fitted mean.}
+#' }
+#' DiceKriging and TMB divide both spatial axes by the larger training
+#' span and scale elapsed time by the training duration.
 #' @param new_data Prediction grid. If missing, generated automatically via
 #'   \code{\link{create_new_data.ST}}.
 #' @param type_stv Character. ST variogram model type. Passed as \code{typestv}
@@ -131,7 +151,11 @@ predictKrigeST <- function(fit, data, newdata, formula,
 #' @param objective Character. \code{"WLS"} or \code{"MLE"}.
 #' @param n_restart Integer. Number of optimisation restarts.
 #' @param optimizer_control List. Extra control arguments for the optimiser.
-#' @return An \code{autoKrigeST} object.
+#' @return An \code{autoKrigeST} list. The \code{krige_output} element is
+#'   an STFDF with predictions \code{var1.pred} and engine-specific
+#'   variances \code{var1.var}. Sites vary fastest within each time.
+#'   The \code{var_model} element holds the fitted model or the TMB
+#'   optimiser result. Optional engines also return their name in \code{engine}.
 #' @examples
 #' library(spacetime)
 #' library(gstat)
@@ -173,7 +197,12 @@ autoKrigeST <- function(formula,
                         optimizer         = "lbfgsb",
                         objective         = "WLS",
                         n_restart         = 1L,
-                        optimizer_control = list()) {
+                        optimizer_control = list(),
+                        engine = c("gstat", "DiceKriging", "TMB", "sdmTMB")) {
+  engine <- match.arg(engine)
+  input_data <- .as_st_input(input_data)
+  if (engine != "gstat" && (!identical(formula[[3]], 1) || !is.name(formula[[2]])))
+    stop("GP engines require a response ~ 1 formula.")
 
   # Universal Kriging requires new_data for predictors
   if (as.character(formula)[3L] != "1" && missing(new_data))
@@ -189,7 +218,7 @@ autoKrigeST <- function(formula,
 
   # Build prediction grid if not supplied
   if (missing(new_data)) {
-    new_data <- create_new_data.ST(input_data,
+    new_data <- create_new_data.ST(if (inherits(input_data, "ST")) sftime::st_as_sftime(input_data) else input_data,
       form     = formula,
       gen_mode = newdata_mode,
       npoints  = newdata_npoints,
@@ -197,37 +226,25 @@ autoKrigeST <- function(formula,
     )
   }
 
-  # Normalise cubble → sftime early so the rest of the function is class-agnostic
-  if (.is_cubble(input_data)) input_data <- cubble_to_sftime(input_data)
-  if (.is_cubble(new_data))   new_data   <- cubble_to_sftime(new_data)
-
-  if (inherits(input_data, "ST")) {
-    input_data <- sftime::st_as_sftime(input_data)
-  }
-  if (inherits(new_data, "ST")) {
-    new_data <- sftime::st_as_sftime(new_data)
-  }
-
-  # CRS compatibility check
-  crs_in  <- sf::st_crs(sftime::st_as_sftime(input_data))
-  crs_new <- sf::st_crs(new_data)
-  if (!all(is.na(c(crs_in$wkt, crs_new$wkt)))) {
-    if (is.na(crs_in$wkt) && !is.na(crs_new$wkt)) {
-      sf::st_crs(input_data) <- crs_new
-    } else if (!is.na(crs_in$wkt) && is.na(crs_new$wkt)) {
-      sf::st_crs(new_data) <- crs_in
-    } else if (!identical(crs_in$wkt, crs_new$wkt)) {
-      stop("Projections of input_data and new_data do not match:\n",
-           "  input_data: ", crs_in$input, "\n",
-           "  new_data:   ", crs_new$input)
-    }
-  }
-
-  # Coerce using single unified helper (replaces the 3-step chain)
   input_stsdf <- .to_stsdf(input_data)
-  new_stfdf   <- .to_stfdf(new_data)
+  new_stfdf <- .to_stfdf(new_data)
+  crs_in <- sf::st_crs(input_stsdf@sp)
+  crs_new <- sf::st_crs(new_stfdf@sp)
+  if (is.na(crs_in)) {
+    input_stsdf@sp@proj4string <- new_stfdf@sp@proj4string
+  } else if (is.na(crs_new)) {
+    new_stfdf@sp@proj4string <- input_stsdf@sp@proj4string
+  } else if (crs_in != crs_new) {
+    stop("Projections of input_data and new_data do not match.")
+  }
 
-  message("Fitting the optimal spatiotemporal variogram model...")
+  if (engine != "gstat") {
+    if (!is.null(predict_chunk) || nmax != Inf)
+      stop("predict_chunk and nmax are only available for gstat.")
+    return(.predict_gp(engine, col_name, input_stsdf, new_stfdf))
+  }
+
+  if (verbose) message("Fitting the optimal spatiotemporal variogram model...")
   variogram_object <- autofitVariogramST(
     stf               = input_stsdf,
     formula           = formula,
@@ -249,7 +266,7 @@ autoKrigeST <- function(formula,
     optimizer_control = optimizer_control
   )
 
-  message("Predicting ", forward, " time step(s)...")
+  if (verbose) message("Predicting ", dim(new_stfdf)[2], " time step(s)...")
   predictKrigeST(
     fit           = variogram_object,
     data          = input_stsdf,

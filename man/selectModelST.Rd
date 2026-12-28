@@ -11,7 +11,8 @@ selectModelST(
   criterion = c("WLS", "AIC", "BIC"),
   optimizer = "lbfgsb",
   cores = 1L,
-  ...
+  ...,
+  parallel = FALSE
 )
 }
 \arguments{
@@ -31,6 +32,12 @@ use \code{"WLS"} as a fast proxy), or \code{"WLS"}.}
 \item{cores}{Passed to \code{autofitVariogramST}.}
 
 \item{...}{Additional arguments forwarded to \code{autofitVariogramST}.}
+
+\item{parallel}{Logical. If \code{TRUE} and furrr is installed, map
+candidates using the caller's future plan and set \code{cores = 1}
+within each fit to avoid nested parallelism. Otherwise candidates
+run sequentially with the supplied \code{cores}. The function leaves
+the caller's plan in place.}
 }
 \value{
 An \code{STModelSelection} object (list) with elements

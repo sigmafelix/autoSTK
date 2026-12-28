@@ -2,8 +2,8 @@
 
 #' Cross-validation of spatiotemporal Kriging
 #'
-#' @param data a `STFDF`-class object
-#' @param fold_dim character. the dimension at which you want to cross-validate (spatial, temporal, and random)
+#' @param data A full space-time grid in any input format accepted by autoKrigeST.
+#' @param fold_dim character. the dimension at which you want to cross-validate (spatial, temporal, spacetime, and random)
 #' @param nfold integer. the number of folds. 10 as the default
 #' @param formula formula. e.g., y~1
 #' @param type_stv character. One of 'sumMetric', 'metric', 'productSum', and 'separable'
@@ -95,7 +95,8 @@ autoKrigeST.cv <- function(data,
                            optimizer_control = list()) {
   fold_dim <- match.arg(fold_dim)
 
-  len_time <- length(data@time)
+  if (!inherits(data, "STFDF")) data <- .to_stfdf(data)
+  len_time <- nrow(data@time)
   len_space <- length(data@sp)
   set.seed(seed)
   get_data_fold <- function(data, dimension = fold_dim, nfold) {
@@ -109,8 +110,8 @@ autoKrigeST.cv <- function(data,
 
       vv <- split(1:len_space, indices)
       for (i in seq_len(length(vv))) {
-        idata <- data[-vv[[i]], ]
-        vdata <- data[vv[[i]], ]
+        idata <- data[-vv[[i]], , drop = FALSE]
+        vdata <- data[vv[[i]], , drop = FALSE]
         data_fold[[i]] <- as(idata, "STSDF")
         data_validation[[i]] <- as(vdata, "STSDF")
       }
@@ -129,8 +130,8 @@ autoKrigeST.cv <- function(data,
       vv <- split(c(1:len_time), rep(1:nfold, v))
 
       for (i in seq_len(length(vv))) {
-        idata <- data[, -vv[[i]]]
-        vdata <- data[, vv[[i]]]
+        idata <- data[, -vv[[i]], drop = FALSE]
+        vdata <- data[, vv[[i]], drop = FALSE]
         data_fold[[i]] <- as(idata, "STSDF")
         data_validation[[i]] <- as(vdata, "STSDF")
       }
@@ -141,7 +142,7 @@ autoKrigeST.cv <- function(data,
       }
       q_t <- len_time %% sqrt(nfold)
       if (q_t != 0) {
-        targ <- ceiling(len_time / nfold)
+        targ <- floor(len_time / sqrt(nfold))
         v_t <- rep(targ, sqrt(nfold))
         v_tindex <- sample(sqrt(nfold), q_t, replace = FALSE)
         v_t[v_tindex] <- v_t[v_tindex] + 1
@@ -160,8 +161,8 @@ autoKrigeST.cv <- function(data,
 
       for (i in seq_len(length(vv_sp))) {
         for (j in seq_len(length(vv_t))) {
-          idata <- data[-vv_sp[[i]], -vv_t[[j]]]
-          vdata <- data[vv_sp[[i]], vv_t[[j]]]
+          idata <- data[-vv_sp[[i]], -vv_t[[j]], drop = FALSE]
+          vdata <- data[vv_sp[[i]], vv_t[[j]], drop = FALSE]
           data_fold[[sqrt(nfold) * (i - 1) + j]] <- as(idata, "STSDF")
           data_validation[[sqrt(nfold) * (i - 1) + j]] <- as(vdata, "STSDF")
         }
@@ -169,12 +170,15 @@ autoKrigeST.cv <- function(data,
     }
 
     if (grepl("^rand", dimension)) {
-      for (i in 1:nfold) {
-        data_sti <- as(data, "STIDF")
-        indices <- sample(nrow(data_sti@data), ceiling(nrow(data_sti@data) / nfold), replace = FALSE)
-        indices <- sort(indices, decreasing = TRUE)
-        data_fold[[i]] <- data_sti[-indices, ]
-        data_validation[[i]] <- data_sti[indices, ]
+      sparse <- as(data, "STSDF")
+      folds <- sample(rep_len(seq_len(nfold), nrow(sparse@data)))
+      subset_rows <- function(rows) {
+        spacetime::STSDF(sparse@sp, zoo::index(sparse@time),
+                         sparse@data[rows, , drop = FALSE], sparse@index[rows, , drop = FALSE])
+      }
+      for (i in seq_len(nfold)) {
+        data_fold[[i]] <- subset_rows(folds != i)
+        data_validation[[i]] <- subset_rows(folds == i)
       }
     }
     return(list(data_fold, data_validation))
@@ -185,8 +189,7 @@ autoKrigeST.cv <- function(data,
   data_validation <- folded[[2]]
 
   # Optionally fit one variogram on the full dataset and reuse across folds.
-  # This is statistically valid when the variogram is assumed stationary and
-  # estimated from all available data, and is much faster than per-fold fitting.
+  # Validation observations influence this shared fit.
   full_vgm_fit <- NULL
   if (variogram_from_full) {
     message("Fitting variogram on full dataset (variogram_from_full = TRUE)...")
@@ -244,13 +247,12 @@ autoKrigeST.cv <- function(data,
     }
 
     kriged    <- kriged_obj$krige_output$var1.pred
-    form_char <- as.character(formula)
-    actual    <- as.vector(vd@data[, form_char[2L]])
-
-    RMSE <- sqrt(mean((kriged - actual)^2, na.rm = TRUE))
-    MAE  <- mean(abs(kriged - actual), na.rm = TRUE)
-    BIAS <- mean(kriged, na.rm = TRUE) - mean(actual, na.rm = TRUE)
-    list(RMSE = RMSE, MAE = MAE, BIAS = BIAS)
+    pos <- vd@index[, 1] + (vd@index[, 2] - 1L) * length(vd@sp)
+    error <- kriged[pos] - vd@data[[as.character(formula)[2L]]]
+    RMSE <- sqrt(mean(error^2, na.rm = TRUE))
+    MAE  <- mean(abs(error), na.rm = TRUE)
+    BIAS <- mean(error, na.rm = TRUE)
+    c(RMSE = RMSE, MAE = MAE, BIAS = BIAS)
   }, data_fold, data_validation, SIMPLIFY = FALSE)
 
   res <- do.call(rbind, cvresult)

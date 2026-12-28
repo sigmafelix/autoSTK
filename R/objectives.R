@@ -4,11 +4,11 @@
 
 # Evaluate the WLS (weighted least squares) score for a vgmST model against
 # the empirical ST variogram.  Weights are n_h / gamma_model(h,u)^2 (Cressie
-# 1985).  Returns a scalar (MSErr from fit.StVariogram) or Inf on failure.
+# 1985).  Returns a scalar (MSE from fit.StVariogram) or Inf on failure.
 .wls_stv <- function(model, stva_emp) {
   tryCatch({
     fitted <- gstat::fit.StVariogram(stva_emp, model, method = "L-BFGS-B")
-    mse <- attr(fitted, "MSErr")
+    mse <- attr(fitted, "MSE")
     if (is.null(mse) || !is.finite(mse)) Inf else mse
   }, error = function(e) Inf)
 }
@@ -37,7 +37,8 @@
   }
 
   # Build pairwise lag matrix for all observations
-  lag_df <- .obs_lag_pairs(stsdf)
+  unit <- attr(model, "temporal unit")
+  lag_df <- .obs_lag_pairs(stsdf, if (is.null(unit)) "secs" else unit)
 
   # Evaluate variogram at all pairs
   gamma_vals <- tryCatch(
@@ -71,8 +72,7 @@
     z_y      <- forwardsolve(L, y)
 
     mu_hat   <- sum(z_ones * z_y) / sum(z_ones^2)  # GLS mean (intercept model)
-    r        <- y - mu_hat
-    z_r      <- forwardsolve(L, r)
+    z_r      <- z_y - mu_hat * z_ones
     quad     <- sum(z_r^2)
 
     -0.5 * (n * log(2 * pi) + log_det + quad)

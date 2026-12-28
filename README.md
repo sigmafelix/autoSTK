@@ -1,9 +1,10 @@
+
 # `autoSTK`
 
 `autoSTK` provides automatic spatio-temporal Kriging inspired by
-`automap` (Hiemstra et al. 2010). It extends the `automap` workflow to
-spatio-temporal variogram fitting, Kriging prediction, and cross-validation
-for common R spatio-temporal data classes.
+`automap` (Hiemstra et al. 2010). It extends the `automap` workflow to
+spatio-temporal variogram fitting, Kriging prediction, and
+cross-validation for common R spatio-temporal data classes.
 
 ## Installation
 
@@ -11,21 +12,21 @@ for common R spatio-temporal data classes.
 remotes::install_github("sigmafelix/autoSTK")
 ```
 
-Before installing, make sure the core spatial dependencies are available:
-`gstat`, `spacetime`, `sp`, `sf`, `sftime`, and `automap`. The `cubble`
-package is suggested and is only required when working directly with
-`cubble_df` objects.
+Before installing, make sure the core spatial dependencies are
+available: `gstat`, `spacetime`, `sp`, `sf`, `sftime`, and `automap`.
+The package also imports `cubble` for station data.
 
 ## Main Features
 
-- Automatic spatio-temporal variogram fitting with `autofitVariogramST()`.
+- Automatic spatio-temporal variogram fitting with
+  `autofitVariogramST()`.
 - Automatic spatio-temporal Kriging with `autoKrigeST()`.
 - Explicit fit/predict workflow with `fitVariogramST()` and
   `predictKrigeST()`.
 - Cross-validation with `autoKrigeST.cv()` using spatial, temporal,
   spatio-temporal, or random folds.
-- Support for `STFDF`, `STSDF`, `STIDF`, `sftime`, and `cubble` inputs in the
-  main fitting and prediction workflow.
+- Support for `STFDF`, `STSDF`, `STIDF`, `sftime`, and `cubble` inputs
+  in the main fitting and prediction workflow.
 - Conversion helper `cubble_to_sftime()` for nested or temporal `cubble`
   objects.
 - Multiple spatio-temporal variogram structures, including `sumMetric`,
@@ -34,7 +35,8 @@ package is suggested and is only required when working directly with
 
 ## Supported Functions
 
-- `autofitVariogramST()`: automatically fits a spatio-temporal variogram.
+- `autofitVariogramST()`: automatically fits a spatio-temporal
+  variogram.
 - `fitVariogramST()`: fits a variogram and returns a reusable
   `STVariogramFit` object.
 - `predictKrigeST()`: predicts from a fitted `STVariogramFit` object.
@@ -44,27 +46,113 @@ package is suggested and is only required when working directly with
 
 ## Data Classes
 
-The main Kriging workflow accepts both legacy `spacetime` classes and modern
-simple-feature classes:
+The main Kriging workflow accepts both legacy `spacetime` classes and
+modern simple-feature classes:
 
 | Input class | Typical use |
-| --- | --- |
+|----|----|
 | `STFDF` | Full space-time grids, such as all stations observed at all dates. |
 | `STSDF` | Sparse space-time grids, such as missing station-date observations. |
 | `STIDF` | Irregular space-time observations. |
+| `data.frame` | Numeric x and y with a Date or POSIXct time column. |
+| `sf` | Points with one Date or POSIXct column, or one named time. |
 | `sftime` | Simple-feature workflows with one geometry and one time column. |
 | `cubble_df` | Tidy spatio-temporal data stored in spatial and temporal faces. |
 
 Internally, `autoSTK` converts modern inputs to the `spacetime` classes
-required by `gstat::variogramST()` and `gstat::krigeST()`.
+used by the fitting and prediction wrappers.
+
+## Compare prediction engines
+
+The default is `engine = "gstat"`. For a common example, predict the
+first ten days of January 1961 at Birr from the other eleven Irish wind
+stations. Coordinates are in kilometres in the Irish Transverse Mercator
+projection. Each row of the prediction grid needs only a location and a
+date.
+
+``` r
+library(autoSTK)
+set.seed(42)
+data(wind, package = "gstat")
+degrees <- function(x) as.numeric(sp::char2dms(as.character(x)))
+sites <- sf::st_as_sf(data.frame(lon = degrees(wind.loc$Longitude),
+                                 lat = degrees(wind.loc$Latitude)),
+                      coords = c("lon", "lat"), crs = 4326)
+xy <- sf::st_coordinates(sf::st_transform(sites, 2157)) / 1000
+days <- 1:10
+obs <- data.frame(x = xy[, 1], y = xy[, 2],
+                  time = rep(as.Date("1961-01-01") + days - 1, each = nrow(xy)),
+                  speed = as.vector(t(as.matrix(wind[days, as.character(wind.loc$Code)]))))
+hold <- obs$x == xy[6, 1]
+train <- obs[!hold, ]
+grid <- obs[hold, c("x", "y", "time")]
+```
+
+``` r
+fit <- autoKrigeST(speed ~ 1, train, grid, type_stv = "metric",
+                   model = c("Sph", "Gau", "Exp"), aniso_method = "linear",
+                   tlags = 0:4, cutoff = 350, width = 40, verbose = FALSE,
+                   optimizer_control = list(maxit = 60))
+head(fit$krige_output@data, 3)
+```
+
+    ##   var1.pred var1.var
+    ## 1 10.552780 7.467733
+    ## 2  9.098628 7.183245
+    ## 3  7.768625 7.131863
+
+Install the optional package with the same name as the requested engine.
+
+``` r
+fit <- autoKrigeST(speed ~ 1, train, grid, engine = "DiceKriging")
+fit <- autoKrigeST(speed ~ 1, train, grid, engine = "TMB")
+fit <- autoKrigeST(speed ~ 1, train, grid, engine = "sdmTMB")
+```
+
+| Engine | Model and use | Worked example |
+|----|----|----|
+| gstat | Variogram selection, covariates and chunked prediction | [gstat](vignettes/gstat.Rmd) |
+| DiceKriging | Dense Matérn GP with estimated nugget | [DiceKriging](vignettes/DiceKriging.Rmd) |
+| TMB | Dense exponential GP with an estimated noise variance. A C++ compiler is required on first use in each session. | [TMB](vignettes/TMB.Rmd) |
+| sdmTMB | Gaussian spatial mesh with AR(1) time effects at observed time steps | [sdmTMB](vignettes/sdmTMB.Rmd) |
+
+The three optional engines accept `response ~ 1` with Cartesian point
+coordinates. Use a complete site-by-time prediction grid. The output is
+an `STFDF` with sites varying fastest within each time. Inspect
+`fit$var_model` for the fitted model or TMB optimizer result. `var1.var`
+has engine-specific meaning. TMB reports conditional latent variance,
+DiceKriging reports squared UK standard errors and sdmTMB reports
+squared standard errors of the fitted mean. Variogram and optimizer
+arguments, `nmax` and `predict_chunk` apply to gstat.
+
+## Parallel model selection
+
+Install `future`, `future.mirai`, `parallelly` and `furrr` to run this
+example. The caller chooses and restores the future plan. Leave one core
+available and use at most one worker per candidate. With a single
+available core, the plan can run sequentially. Without furrr, selection
+uses `lapply()`.
+
+``` r
+candidates <- c("metric", "separable")
+workers <- min(length(candidates), parallelly::availableCores(omit = 1L))
+old <- future::plan(future.mirai::mirai_multisession, workers = workers)
+scores <- tryCatch(
+  selectModelST(train, speed ~ 1, candidates = candidates, parallel = TRUE,
+                candidate_model = c("Sph", "Gau", "Exp"), aniso_method = "linear",
+                tlags = 0:4, cutoff = 350, width = 40),
+  finally = future::plan(old)
+)
+scores$comparison
+```
 
 ## Use Cases
 
 ### Forecast Air Quality From Station Networks
 
 Use `autoKrigeST()` when you have repeated measurements at monitoring
-stations and want predictions on a future spatio-temporal grid. This is the
-classic `STFDF`/`STSDF` workflow.
+stations and want predictions on a future spatio-temporal grid. This is
+the classic `STFDF`/`STSDF` workflow.
 
 ``` r
 library(autoSTK)
@@ -109,9 +197,9 @@ plot(akst_stk_stars[1, ])
 
 ### Work Directly With `sftime`
 
-Use `sftime` when your data already lives in an `sf`-style workflow with one
-geometry column and one time column. `autoKrigeST()` accepts `sftime` for both
-training data and prediction data.
+Use `sftime` when your data already lives in an `sf`-style workflow with
+one geometry column and one time column. `autoKrigeST()` accepts
+`sftime` for both training data and prediction data.
 
 ``` r
 library(autoSTK)
@@ -152,14 +240,14 @@ pred <- predictKrigeST(
 )
 ```
 
-`fitVariogramST()` and `predictKrigeST()` are useful when you want to reuse the
-same fitted variogram across several prediction grids.
+`fitVariogramST()` and `predictKrigeST()` are useful when you want to
+reuse the same fitted variogram across several prediction grids.
 
 ### Use `cubble` Data
 
-Use `cubble` when your workflow stores station metadata in the spatial face
-and repeated measurements in the temporal face. `autoSTK` can convert either
-the nested or temporal face to `sftime`.
+Use `cubble` when your workflow stores station metadata in the spatial
+face and repeated measurements in the temporal face. `autoSTK` can
+convert either the nested or temporal face to `sftime`.
 
 ``` r
 library(autoSTK)
@@ -179,8 +267,8 @@ akst_cb <- autoKrigeST(
 )
 ```
 
-You can also pass a `cubble_df` directly to the main Kriging workflow when
-supplying a prediction grid:
+You can also pass a `cubble_df` directly to the main Kriging workflow
+when supplying a prediction grid:
 
 ``` r
 akst_cb <- autoKrigeST(
@@ -213,11 +301,11 @@ akst_cv_cb <- autoKrigeST.cv(
 
 ## Cross-Validation
 
-`autoKrigeST.cv()` evaluates prediction performance by holding out different
-parts of the spatio-temporal data set.
+`autoKrigeST.cv()` evaluates prediction performance by holding out
+different parts of the spatio-temporal data set.
 
 | `fold_dim` | What is held out | Good for |
-| --- | --- | --- |
+|----|----|----|
 | `"spatial"` | Groups of monitoring locations | Testing transfer to unseen stations. |
 | `"temporal"` | Groups of dates/times | Testing forecasting over unseen periods. |
 | `"spacetime"` | Blocks of locations and times | Testing combined spatial and temporal extrapolation. |
@@ -289,21 +377,22 @@ summary_cv <- data.frame(
 summary_cv
 ```
 
-Lower `RMSE` and `MAE` indicate smaller prediction errors. `BIAS` values close
-to zero indicate little systematic over- or under-prediction.
+Lower `RMSE` and `MAE` indicate smaller prediction errors. `BIAS` values
+close to zero indicate little systematic over- or under-prediction.
 
-For `fold_dim = "spacetime"`, `nfold` must be a perfect square, such as `4`,
-`9`, or `16`, because the folds are built from spatial groups crossed with
-temporal groups.
+For `fold_dim = "spacetime"`, `nfold` must be a perfect square, such as
+`4`, `9`, or `16`, because the folds are built from spatial groups
+crossed with temporal groups.
 
 ## Notes
 
-- Projected coordinate reference systems are recommended because variogram
-  distances are computed in map units.
-- Universal Kriging formulas such as `PM10 ~ elevation + traffic` require
-  `new_data` with matching covariate columns.
-- `predict_chunk` can be used for large prediction grids to reduce memory
-  pressure.
-- `variogram_from_full = TRUE` in `autoKrigeST.cv()` fits one variogram on the
-  full data set and reuses it across folds, which can be much faster when that
-  assumption is appropriate.
+- Projected coordinate reference systems are recommended because
+  variogram distances are computed in map units.
+- Universal Kriging formulas such as `PM10 ~ elevation + traffic`
+  require `new_data` with matching covariate columns.
+- `predict_chunk` can be used for large prediction grids to reduce
+  memory pressure.
+- `variogram_from_full = TRUE` in `autoKrigeST.cv()` fits one variogram
+  on the full data set and reuses it across folds, which can be much
+  faster when that assumption is appropriate. Validation observations
+  influence this shared fit.

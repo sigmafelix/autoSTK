@@ -1,7 +1,7 @@
 Package: autoSTK
 Type: Package
 Title: Automatic Spatio-Temporal Kriging
-Version: 2.1.2
+Version: 3.0.0
 Authors@R: c(
     person("Insang", "Song", email = "geoissong@gmail.com", role = c("aut", "cre"),
            comment = c(ORCID = "0000-0001-8732-3256"))
@@ -35,7 +35,6 @@ Imports:
     utils,
     zoo,
     methods,
-    rlang,
     cubble,
     rgl
 Suggests:
@@ -48,11 +47,20 @@ Suggests:
     smoof,
     DiceOptim,
     DiceKriging,
+    TMB,
+    RcppEigen,
+    sdmTMB (>= 1.2.0),
+    future,
+    future.mirai,
+    parallelly,
+    knitr,
+    rmarkdown,
     covatest,
     fields,
     stars,
     bench,
     roxygen2
+VignetteBuilder: knitr
 Additional_repositories: https://inla.r-inla-download.org/R/stable
-RoxygenNote: 7.3.3
 Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.1

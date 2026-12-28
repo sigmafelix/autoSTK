@@ -35,9 +35,9 @@ autoKrigeST.cv(
 )
 }
 \arguments{
-\item{data}{a `STFDF`-class object}
+\item{data}{A full space-time grid in any input format accepted by autoKrigeST.}
 
-\item{fold_dim}{character. the dimension at which you want to cross-validate (spatial, temporal, and random)}
+\item{fold_dim}{character. the dimension at which you want to cross-validate (spatial, temporal, spacetime, and random)}
 
 \item{nfold}{integer. the number of folds. 10 as the default}
 

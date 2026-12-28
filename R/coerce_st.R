@@ -132,42 +132,70 @@ cubble_to_sftime <- function(x, time_col = NULL, key_col = NULL) {
 # Unified .to_stsdf / .to_stfdf  (now cubble-aware)
 # ---------------------------------------------------------------------------
 
-# Convert any ST*DF, sftime, or cubble object to STSDF.
+#' Normalise spatial and tabular inputs before space-time conversion
+#'
+#' @param x An ST*DF, sftime, cubble or point sf object, or a data frame
+#'   with \code{x}, \code{y} and \code{time} columns. For sf, a Date or
+#'   POSIXct column named \code{time} takes precedence when several qualify.
+#' @return The original ST or sftime object, or an sftime object constructed
+#'   from the supplied coordinates and times.
+#' @noRd
+.as_st_input <- function(x) {
+  if (.is_cubble(x)) return(cubble_to_sftime(x))
+  if (inherits(x, c("ST", "sftime"))) return(x)
+  if (!inherits(x, "sf") && is.data.frame(x) &&
+      all(c("x", "y", "time") %in% names(x)))
+    x <- sf::st_as_sf(x, coords = c("x", "y"))
+  if (!inherits(x, "sf")) stop("Cannot coerce input. Supply ST*DF, sftime, sf, cubble_df or x/y/time data.")
+  times <- names(x)[vapply(x, inherits, logical(1), what = c("Date", "POSIXct"))]
+  if ("time" %in% times) times <- "time"
+  if (length(times) != 1L) stop("Supply one Date or POSIXct time column.")
+  sftime::st_as_sftime(x, time_column_name = times)
+}
+
+#' Convert observations to a sparse space-time grid
+#'
+#' @param x Training data accepted by \code{autoKrigeST}.
+#' @return An \code{STSDF} retaining observed site-time pairs without
+#'   expanding irregular observations to a full grid.
+#' @noRd
 .to_stsdf <- function(x) {
   if (inherits(x, "STSDF")) return(x)
   if (inherits(x, "STFDF")) return(as(x, "STSDF"))
-  if (inherits(x, "STIDF")) return(as(as(x, "STFDF"), "STSDF"))
-  if (inherits(x, "sftime")) return(as(as(as(x, "STIDF"), "STFDF"), "STSDF"))
-  if (.is_cubble(x))         return(.to_stsdf(cubble_to_sftime(x)))
-  stop("Cannot coerce object of class '", class(x)[1L], "' to STSDF. ",
-       "Supported classes: STFDF, STSDF, STIDF, sftime, cubble_df.")
+  if (inherits(x, "STIDF")) return(as(x, "STSDF"))
+  as(as(.as_st_input(x), "STIDF"), "STSDF")
 }
 
-# Convert any ST*DF, sftime, or cubble object to STFDF.
+#' Expand prediction locations and times to a full grid
+#'
+#' @param x Prediction data accepted by \code{autoKrigeST}.
+#' @return An \code{STFDF} with one row per site-time combination.
+#'   A temporary \code{.grid} column preserves rows for attribute-free inputs.
+#' @noRd
 .to_stfdf <- function(x) {
   if (inherits(x, "STFDF")) return(x)
   if (inherits(x, "STSDF")) return(as(x, "STFDF"))
-  if (inherits(x, "STIDF")) return(as(x, "STFDF"))
-  if (inherits(x, "sftime")) return(as(as(x, "STIDF"), "STFDF"))
-  if (.is_cubble(x))         return(.to_stfdf(cubble_to_sftime(x)))
-  stop("Cannot coerce object of class '", class(x)[1L], "' to STFDF. ",
-       "Supported classes: STFDF, STSDF, STIDF, sftime, cubble_df.")
+  if (!inherits(x, "STIDF")) x <- as(.as_st_input(x), "STIDF")
+  # spacetime drops rows when expanding a grid without attributes.
+  if (!ncol(x@data)) x@data$.grid <- TRUE
+  as(x, "STFDF")
 }
 
-# Extract the numeric time values (seconds since epoch or similar) from
-# a spacetime ST* object's @time slot.
-.extract_time_numeric <- function(x) {
-  as.numeric(zoo::index(x@time))
-}
-
-# Extract all pairwise (spacelag, timelag) for the observations in an STSDF.
-# Returns a data.frame with columns spacelag and timelag (n_obs^2 rows).
-.obs_lag_pairs <- function(stsdf) {
+#' Compute pairwise spatial and temporal lags
+#'
+#' @param stsdf An \code{STSDF} containing the observations.
+#' @param unit Time unit accepted by \code{difftime}, chosen to match the
+#'   fitted variogram.
+#' @return A data frame with \code{spacelag} and \code{timelag} for all
+#'   ordered observation pairs, including self-pairs, in column-major order.
+#' @noRd
+.obs_lag_pairs <- function(stsdf, unit = "secs") {
   sp_idx <- stsdf@index[, 1]
   t_idx  <- stsdf@index[, 2]
 
   all_sp_coords <- sp::coordinates(stsdf@sp)
-  all_t_vals    <- .extract_time_numeric(stsdf)
+  times <- zoo::index(stsdf@time)
+  all_t_vals <- as.numeric(difftime(times, times[1], units = unit))
 
   sp_dist_full <- as.matrix(stats::dist(all_sp_coords))
   t_dist_full  <- abs(outer(all_t_vals, all_t_vals, "-"))

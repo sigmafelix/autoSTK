@@ -210,6 +210,9 @@ autofitVariogram_ <- function(formula, input_data, input_vgm = NULL, model = c("
       vgm_list <- vgm_list[!strange_entries]
     }
 
+    if (!any(is.finite(SSerr_list)))
+      stop("No valid marginal variogram fit. Try other models or lag bins.")
+
     if (verbose) {
       cat("Selected:\n")
       print(vgm_list[[which.min(SSerr_list)]])

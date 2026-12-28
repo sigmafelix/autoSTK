@@ -106,7 +106,7 @@
   best_par   <- .sigmoid_to_box(best_par_u, lower, upper)
 
   mod_sa <- tryCatch(
-    rlang::inject(gstat::vgmST(!!!best_par)),
+    .set_stvgm_par(model_template, best_par),
     error = function(e) model_template
   )
 
@@ -121,27 +121,12 @@
         upper   = upper,
         control = list(maxit = lbfgsb_maxit)
       ),
-      error   = function(e) mod_sa,
-      warning = function(w) {
-        suppressWarnings(
-          tryCatch(
-            gstat::fit.StVariogram(
-              object  = stva_emp,
-              model   = mod_sa,
-              method  = "L-BFGS-B",
-              lower   = lower,
-              upper   = upper,
-              control = list(maxit = lbfgsb_maxit)
-            ),
-            error = function(e2) mod_sa
-          )
-        )
-      }
+      error   = function(e) mod_sa
     )
 
     # Accept refinement only if it improves the objective
-    mse_sa      <- attr(mod_sa,      "MSErr")
-    mse_refined <- attr(mod_refined, "MSErr")
+    mse_sa      <- attr(mod_sa,      "MSE")
+    mse_refined <- attr(mod_refined, "MSE")
 
     if (!is.null(mse_refined) && is.finite(mse_refined) &&
         (is.null(mse_sa) || !is.finite(mse_sa) || mse_refined < mse_sa)) {
