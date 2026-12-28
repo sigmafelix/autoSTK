@@ -1,35 +1,63 @@
-# Predict daily PM10 in Germany with gstat
+# Map daily PM10 in Germany with gstat
 
-## Hold out one station
+## Prepare the monitoring network
 
-Use daily rural background PM10 concentrations from the German
-monitoring stations in the `spacetime` package’s `air` dataset. These 12
-stations have complete records for 7–16 January 2008. Hold out station
-DETH042 on all ten days and use the other eleven stations to predict its
-concentrations.
-
-Project the stations to ETRS89 / LAEA Europe (EPSG 3035) and convert
-metres to kilometres. Each column of `air` contains one day’s
-measurements, so the station order repeats for each date.
+Fit a model to daily rural background PM10 measurements from 7–16
+January 2008. The eleven German stations below have complete records for
+these ten days. Project their locations using the European equal-area
+projection (EPSG 3035) with kilometres as the linear unit. This keeps
+coordinate values small enough for the spatial mesh used in the sdmTMB
+example.
 
 ``` r
 
 library(autoSTK)
+library(sf)
+library(spacetime)
+library(stars)
 set.seed(2026)
 data(air, package = "spacetime")
 ids <- c("DENI063", "DEBE056", "DEHE046", "DESH008", "DESN049", "DESN076",
-         "DETH026", "DEMV017", "DETH061", "DERP014", "DEBY047", "DETH042")
+         "DETH026", "DEMV017", "DETH061", "DERP014", "DEBY047")
 days <- as.Date("2008-01-07") + 0:9
 pm <- air[ids, match(days, dates)]
 stopifnot(!anyNA(pm))
-sites <- sf::st_as_sf(stations[match(ids, rownames(air)), ])
-xy <- sf::st_coordinates(sf::st_transform(sites, 3035)) / 1000
-obs <- data.frame(station = ids, x = xy[, 1], y = xy[, 2],
-                  time = rep(days, each = length(ids)), PM10 = as.vector(pm))
-hold <- obs$station == "DETH042"
-train <- obs[!hold, ]
-grid <- obs[hold, c("x", "y", "time")]
-stopifnot(nrow(train) == 110, nrow(grid) == 10)
+laea_km <- sub("units=m", "units=km", st_crs(3035)$proj4string)
+sites <- st_transform(st_as_sf(stations[match(ids, rownames(air)), ]), laea_km)
+deair <- STFDF(as(st_geometry(sites), "Spatial"), days,
+               data.frame(PM10 = as.vector(pm)))
+train <- as(deair, "STSDF")
+```
+
+## Separate interpolation from extrapolation
+
+The station network’s convex hull defines the interpolation region. The
+rest of Germany is the extrapolation region. Both maps use observed
+dates, so this distinction is purely spatial.
+
+Clip a 20 km grid to each region. A cell crossing the hull contributes a
+piece to each side. Use a point on each piece so a prediction location
+cannot fall across the border, even along the coast.
+
+``` r
+
+germany <- st_transform(st_as_sfc(DE), laea_km)
+hull <- st_convex_hull(st_union(st_geometry(sites)))
+inner <- st_intersection(germany, hull)
+outer <- st_difference(germany, hull)
+cells <- st_make_grid(germany, cellsize = 20)
+map_days <- days[c(4, 5, 6, 7, 8, 9)]
+
+make_grid <- function(region) {
+  pieces <- st_intersection(cells, region)
+  pieces <- pieces[st_dimension(pieces) == 2]
+  points <- st_point_on_surface(pieces)
+  grid <- STFDF(as(points, "Spatial"), map_days,
+                data.frame(PM10 = rep(NA_real_, length(points) * length(map_days))))
+  list(cells = pieces, grid = grid)
+}
+inside <- make_grid(inner)
+outside <- make_grid(outer)
 ```
 
 ## Fit with gstat
@@ -39,13 +67,21 @@ zero through four. Linear anisotropy estimation avoids a second spatial
 variogram fit. Inspect the estimated spatial range and the multiplier
 converting time to distance.
 
+Fit each region separately using the same observations and settings.
+Reset the seed so any random starting values match across fits.
+
 ``` r
 
-fit <- autoKrigeST(PM10 ~ 1, train, grid, type_stv = "metric",
+fit_region <- function(grid) {
+  set.seed(2026)
+  autoKrigeST(PM10 ~ 1, train, grid, type_stv = "metric",
                    model = c("Sph", "Gau", "Exp"), aniso_method = "linear",
                    tlags = 0:4, cutoff = 350, width = 40, verbose = FALSE,
                    optimizer_control = list(maxit = 60))
-gstat::extractPar(fit$var_model)
+}
+interpolation <- fit_region(inside$grid)
+extrapolation <- fit_region(outside$grid)
+gstat::extractPar(interpolation$var_model)
 ```
 
     ##     sill    range   nugget     anis 
@@ -53,53 +89,56 @@ gstat::extractPar(fit$var_model)
 
 ``` r
 
-attr(fit$var_model, "MSE")
+attr(interpolation$var_model, "MSE")
 ```
 
     ## [1] 132.4672
 
-## Check daily predictions
+``` r
 
-The grid has one station and dates in increasing order. Compare the
-predicted mean with each held-out measurement. The RMSE measures error
-at this station over these ten days. It does not measure forecast
-accuracy on future dates.
+interpolated <- st_as_stars(interpolation$krige_output)$var1.pred
+extrapolated <- st_as_stars(extrapolation$krige_output)$var1.pred
+```
+
+## Compare the two surfaces
+
+The solid blue line encloses the interpolated surface. The extrapolated
+surface runs from this line to the dashed national border. Black dots
+show the stations. Colours use the same PM10 scale for both dates and
+all four engines. Predictions far from the stations rely more heavily on
+the fitted covariance model.
 
 ``` r
 
-out <- fit$krige_output@data
-stopifnot(nrow(out) == 10, all(is.finite(out$var1.pred)), all(out$var1.var >= 0))
-actual <- obs$PM10[hold]
-data.frame(date = grid$time, actual, predicted = out$var1.pred,
-           standard_error = sqrt(out$var1.var))
+stopifnot(all(dim(interpolated) == c(length(inside$cells), length(map_days))),
+          all(dim(extrapolated) == c(length(outside$cells), length(map_days))),
+          all(is.finite(interpolated)), all(is.finite(extrapolated)))
+breaks <- c(-Inf, seq(8, 20, by = 2), Inf)
+colours <- hcl.colors(length(breaks) - 1, "YlOrRd", rev = TRUE)
+draw_cells <- function(cells, values) {
+  bins <- cut(values, breaks)
+  plot(cells, add = TRUE, col = colours[bins], border = NA)
+}
+
+par(mfrow = c(3, 2), mar = c(0, 0, 2, 0), oma = c(5, 0, 0, 0))
+for (i in seq_along(map_days)) {
+  plot(germany, col = NA, border = NA, main = format(map_days[i], "%d %b %Y"))
+  draw_cells(outside$cells, extrapolated[, i])
+  draw_cells(inside$cells, interpolated[, i])
+  plot(germany, add = TRUE, border = "grey20", lty = 2, lwd = 1.3)
+  plot(inner, add = TRUE, border = "#12539A", lwd = 2, col = NA)
+  plot(st_geometry(sites), add = TRUE, pch = 16, cex = 0.7)
+}
+par(fig = c(0, 1, 0, 0.19), mar = rep(0, 4), oma = rep(0, 4), new = TRUE)
+plot.new()
+legend("top", legend = c("Interpolation boundary", "Extrapolation limit", "Stations"),
+       col = c("#12539A", "grey20", "black"), lty = c(1, 2, NA),
+       lwd = c(2, 1.3, NA), pch = c(NA, NA, 16), horiz = TRUE, bty = "n", cex = 0.85)
+legend("bottom", title = expression(PM[10]~(mu*g/m^3)),
+       legend = c("<=8", "8-10", "10-12", "12-14", "14-16", "16-18", "18-20", ">20"),
+       fill = colours, horiz = TRUE, bty = "n", cex = 0.8)
 ```
 
-    ##          date actual predicted standard_error
-    ## 1  2008-01-07  9.215 11.351118       4.468476
-    ## 2  2008-01-08 13.278 11.798870       4.411860
-    ## 3  2008-01-09 11.523 11.972548       4.387779
-    ## 4  2008-01-10  7.348 11.840375       4.379253
-    ## 5  2008-01-11  6.354 11.558511       4.376710
-    ## 6  2008-01-12  8.446 11.256146       4.376710
-    ## 7  2008-01-13  9.863 10.905084       4.379253
-    ## 8  2008-01-14 11.992 10.376898       4.387779
-    ## 9  2008-01-15  7.965  9.601585       4.411860
-    ## 10 2008-01-16  4.875  8.722424       4.468476
-
-``` r
-
-sqrt(mean((actual - out$var1.pred)^2))
-```
-
-    ## [1] 2.886066
-
-``` r
-
-plot(grid$time, actual, type = "b", ylim = range(actual, out$var1.pred),
-     xlab = "January 2008", ylab = expression(PM[10]~(mu*g/m^3)), pch = 16)
-lines(grid$time, out$var1.pred, type = "b", col = "#007D83", pch = 1)
-legend("topright", c("Observed", "gstat"), col = c("black", "#007D83"),
-       pch = c(16, 1), lty = 1, bty = "n")
-```
-
-![](gstat_files/figure-html/compare-1.png)
+![Daily PM10 in Germany with the station hull and national border
+outlining the two prediction
+regions.](gstat_files/figure-html/map-1.png)
