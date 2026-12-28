@@ -7,8 +7,8 @@ print.STVariogramFit <- function(x, ...) {
   cat("  ST model type :", attr(x$jointSTV, "stModel"), "\n")
   cat("  Optimizer     :", x$optimizer, "\n")
   cat("  Objective     :", x$objective, "\n")
-  mse <- attr(x$jointSTV, "MSErr")
-  if (!is.null(mse)) cat("  MSErr         :", signif(mse, 5L), "\n")
+  mse <- attr(x$jointSTV, "MSE")
+  if (!is.null(mse)) cat("  MSE         :", signif(mse, 5L), "\n")
   if (!is.null(x$loglik))
     cat("  log-likelihood:", signif(x$loglik, 6L), "\n")
   invisible(x)
@@ -21,8 +21,8 @@ summary.STVariogramFit <- function(object, ...) {
   cat("Optimizer     :", object$optimizer, "\n")
   cat("Objective     :", object$objective, "\n\n")
 
-  mse <- attr(object$jointSTV, "MSErr")
-  if (!is.null(mse)) cat("MSErr         :", signif(mse, 5L), "\n")
+  mse <- attr(object$jointSTV, "MSE")
+  if (!is.null(mse)) cat("MSE         :", signif(mse, 5L), "\n")
   if (!is.null(object$loglik)) {
     cat("log-likelihood:", signif(object$loglik, 6L), "\n")
     k <- length(gstat::extractPar(object$jointSTV))

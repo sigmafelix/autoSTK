@@ -11,7 +11,7 @@
 # calling optim (fast, for grid evaluation).
 .wls_at_par <- function(par, model_template, stva_emp) {
   mod <- tryCatch(
-    rlang::inject(gstat::vgmST(!!!par)),
+    .set_stvgm_par(model_template, par),
     error = function(e) NULL
   )
   if (is.null(mod)) return(Inf)
@@ -88,7 +88,7 @@
 
   # ---- Phase 3: L-BFGS-B from best grid point ----------------------------
   mod_start <- tryCatch(
-    rlang::inject(gstat::vgmST(!!!best_par)),
+    .set_stvgm_par(model_template, best_par),
     error = function(e) model_template
   )
 

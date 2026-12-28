@@ -169,7 +169,7 @@
 
   # ---- Reconstruct vgmST from best parameters -----------------------------
   mod_ga <- tryCatch(
-    rlang::inject(gstat::vgmST(!!!best_par)),
+    .set_stvgm_par(model_template, best_par),
     error = function(e) {
       warning("Could not update vgmST with GA solution; returning template.")
       model_template
@@ -187,26 +187,11 @@
         upper   = upper,
         control = list(maxit = lbfgsb_maxit)
       ),
-      error   = function(e) mod_ga,
-      warning = function(w) {
-        suppressWarnings(
-          tryCatch(
-            gstat::fit.StVariogram(
-              object  = stva_emp,
-              model   = mod_ga,
-              method  = "L-BFGS-B",
-              lower   = lower,
-              upper   = upper,
-              control = list(maxit = lbfgsb_maxit)
-            ),
-            error = function(e2) mod_ga
-          )
-        )
-      }
+      error   = function(e) mod_ga
     )
 
-    mse_ga      <- attr(mod_ga,      "MSErr")
-    mse_refined <- attr(mod_refined, "MSErr")
+    mse_ga      <- attr(mod_ga,      "MSE")
+    mse_refined <- attr(mod_refined, "MSE")
 
     if (!is.null(mse_refined) && is.finite(mse_refined) &&
         (is.null(mse_ga) || !is.finite(mse_ga) || mse_refined < mse_ga)) {

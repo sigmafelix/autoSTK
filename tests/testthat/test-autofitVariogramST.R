@@ -230,9 +230,9 @@ test_that("optimizer = 'ga' returns STVariogramFit with correct optimizer field"
   expect_equal(res$optimizer, "ga")
 })
 
-# ---- All four optimizers produce comparable MSErr ----------------------------
+# ---- All four optimizers produce comparable MSE ----------------------------
 
-test_that("all four optimizers finish and produce finite MSErr", {
+test_that("all four optimizers finish and produce finite MSE", {
   skip_on_cran()
   stf    <- make_test_stfdf()
   mserrs <- list()
@@ -251,11 +251,11 @@ test_that("all four optimizers finish and produce finite MSErr", {
         optimizer = opt, optimizer_control = ctrl
       )
     )
-    mse <- attr(res$jointSTV, "MSErr")
+    mse <- attr(res$jointSTV, "MSE")
     mserrs[[opt]] <- mse
     expect_true(
-      is.null(mse) || is.finite(mse),
-      label = paste("MSErr should be NULL or finite for optimizer =", opt)
+      length(mse) == 1L && is.finite(mse),
+      label = paste("MSE should be finite for optimizer =", opt)
     )
   }
 })

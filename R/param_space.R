@@ -191,20 +191,15 @@ st_param_bounds <- function(model_template, stva_emp,
     nm <- if (!is.null(par_names)) par_names[i] else ""
     v  <- init_par[i]
 
-    if (grepl("sill|psill|nugget", nm, ignore.case = TRUE)) {
+    if (model_template$stModel == "separable" && grepl("nugget", nm)) {
+      upper[i] <- 1
+    } else if (grepl("sill|psill|nugget", nm, ignore.case = TRUE)) {
       lower[i] <- 0
       upper[i] <- maxgamma * sill_scale
 
-    } else if (grepl("^range\\.", nm, ignore.case = TRUE) ||
-               identical(nm, "range")) {
-      # Spatial range
+    } else if (startsWith(nm, "range")) {
       lower[i] <- 1e-6
-      upper[i] <- maxspl * range_scale
-
-    } else if (grepl("^range\\.t", nm, ignore.case = TRUE)) {
-      # Temporal range
-      lower[i] <- 1e-6
-      upper[i] <- maxtl * range_scale
+      upper[i] <- if (nm == "range.t") maxtl * range_scale else maxspl * range_scale
 
     } else if (grepl("^(stAni|anis)", nm, ignore.case = TRUE) ||
                identical(nm, "anis")) {

@@ -34,6 +34,11 @@ ic_stv <- function(fit_obj, n_obs) {
 #'   \code{objective = "MLE"}), \code{"CV_RMSE"} (not yet implemented in v2.0;
 #'   use \code{"WLS"} as a fast proxy), or \code{"WLS"}.
 #' @param optimizer Passed to \code{autofitVariogramST}.
+#' @param parallel Logical. If \code{TRUE} and furrr is installed, map
+#'   candidates using the caller's future plan and set \code{cores = 1}
+#'   within each fit to avoid nested parallelism. Otherwise candidates
+#'   run sequentially with the supplied \code{cores}. The function leaves
+#'   the caller's plan in place.
 #' @param cores Passed to \code{autofitVariogramST}.
 #' @param ... Additional arguments forwarded to \code{autofitVariogramST}.
 #' @return An \code{STModelSelection} object (list) with elements
@@ -46,7 +51,7 @@ selectModelST <- function(stf, formula,
                            criterion  = c("WLS", "AIC", "BIC"),
                            optimizer  = "lbfgsb",
                            cores      = 1L,
-                           ...) {
+                           ..., parallel = FALSE) {
   criterion <- match.arg(criterion)
 
   objective <- switch(criterion,
@@ -54,6 +59,9 @@ selectModelST <- function(stf, formula,
     BIC = "MLE",
     WLS = "WLS"
   )
+
+  stf <- .to_stsdf(stf)
+  if (parallel && requireNamespace("furrr", quietly = TRUE)) cores <- 1L
 
   # Parallel-aware map over candidate model types
   fits <- .par_map(candidates, function(m) {
@@ -72,21 +80,21 @@ selectModelST <- function(stf, formula,
         NULL
       }
     )
-  }, .parallel = FALSE)
+  }, .parallel = parallel)
   names(fits) <- candidates
   fits <- Filter(Negate(is.null), fits)
 
   if (length(fits) == 0L)
     stop("All candidate models failed to fit.")
 
-  n_obs <- nrow(.to_stsdf(stf)@data)
+  n_obs <- nrow(stf@data)
 
   scores <- vapply(fits, function(f) {
     switch(criterion,
       AIC = tryCatch(ic_stv(f, n_obs)$AIC, error = function(e) Inf),
       BIC = tryCatch(ic_stv(f, n_obs)$BIC, error = function(e) Inf),
       WLS = {
-        mse <- attr(f$jointSTV, "MSErr")
+        mse <- attr(f$jointSTV, "MSE")
         if (is.null(mse) || !is.finite(mse)) Inf else mse
       }
     )
