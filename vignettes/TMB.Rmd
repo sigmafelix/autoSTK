@@ -39,7 +39,12 @@ stopifnot(nrow(train) == 110, nrow(grid) == 10)
 
 ## Fit with TMB
 
-The first call compiles the bundled C++ template in the R session temporary directory. Install a compatible R C++ toolchain before running it. Later calls reuse the loaded library. The model estimates a constant mean, exponential covariance range, partial sill and independent noise by Gaussian maximum likelihood. Distance combines coordinates divided by the larger spatial span with elapsed time divided by the training duration. Check for convergence code zero before interpreting estimates.
+Install `TMB`, `RcppEigen` and a compatible R C++ toolchain before running
+this example. The first call compiles the bundled C++ template in the R
+session temporary directory using the Eigen headers from `RcppEigen`.
+Later calls reuse the loaded library.
+
+The model estimates a constant mean, exponential covariance range, partial sill and independent noise by Gaussian maximum likelihood. Distance combines coordinates divided by the larger spatial span with elapsed time divided by the training duration. Check for convergence code zero before interpreting estimates.
 
 ```{r model}
 fit <- autoKrigeST(PM10 ~ 1, train, grid, engine = "TMB")
