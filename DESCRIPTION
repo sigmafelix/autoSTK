@@ -35,7 +35,6 @@ Imports:
     utils,
     zoo,
     methods,
-    rlang,
     cubble,
     rgl
 Suggests:
@@ -48,11 +47,19 @@ Suggests:
     smoof,
     DiceOptim,
     DiceKriging,
+    TMB,
+    sdmTMB (>= 1.2.0),
+    future,
+    future.mirai,
+    parallelly,
+    knitr,
+    rmarkdown,
     covatest,
     fields,
     stars,
     bench,
     roxygen2
+VignetteBuilder: knitr
 Additional_repositories: https://inla.r-inla-download.org/R/stable
-RoxygenNote: 7.3.3
 Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.1
